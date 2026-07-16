@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "44009895024",
+    "project_id": "waterejector-1b9a6",
+    "storage_bucket": "waterejector-1b9a6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:44009895024:android:fc8a2c9e97481423d670b5",
+        "android_client_info": {
+          "package_name": "com.waterejector"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjIzFNwcF8oEBKhIA7Y4hIBrRpPjmcDBE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
