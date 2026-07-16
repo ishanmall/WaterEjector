@@ -2,20 +2,20 @@ package com.waterejector.ui.screens.home
 
 import android.content.Context
 import android.media.AudioManager
+import android.util.Log
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import com.waterejector.ui.navigation.AboutRoute
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,25 +24,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
@@ -50,9 +47,6 @@ import com.waterejector.ui.ads.BannerAd
 import com.waterejector.ui.engine.*
 import kotlinx.coroutines.delay
 import kotlin.math.*
-import kotlin.random.Random
-
-private val engine = Engine()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,6 +54,9 @@ fun HomeScreen(navController: NavController? = null) {
     val context = LocalContext.current
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat() }
+
+    // Scoped engine instance to respect lifecycle instead of being a global variable
+    val engine = remember { Engine() }
 
     // Dynamic System Theme Colors
     val isDark = isSystemInDarkTheme()
@@ -89,13 +86,17 @@ fun HomeScreen(navController: NavController? = null) {
     var showModeSheet by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
-    var showAd by remember { mutableStateOf(Random.nextBoolean()) }
+    var showAd by remember { mutableStateOf(true) } // Changed to always show
 
     DisposableEffect(Unit) {
         engine.onFrequencyChanged = { liveFreq = it }
         onDispose {
             isPlaying = false
-            try { engine.destroy() } catch (_: Exception) {}
+            try {
+                engine.stop()
+            } catch (e: Exception) {
+                Log.e("SpeakerCleaner", "Failed to stop engine on dispose", e)
+            }
         }
     }
 
@@ -105,7 +106,11 @@ fun HomeScreen(navController: NavController? = null) {
             elapsed++
             if (elapsed >= timerOpt) {
                 isPlaying = false
-                try { engine.stop() } catch (_: Exception) {}
+                try {
+                    engine.stop()
+                } catch (e: Exception) {
+                    Log.e("SpeakerCleaner", "Failed to stop engine on timer", e)
+                }
                 elapsed = 0
             }
         }
@@ -125,7 +130,7 @@ fun HomeScreen(navController: NavController? = null) {
                                 Text("💧", fontSize = 24.sp, modifier = Modifier.padding(end = 6.dp))
                                 Text("Speaker Cleaner", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, fontSize = 20.sp, fontFamily = FontFamily.SansSerif)
                             }
-                            Text("AI Acoustic Cleaning", fontSize = 11.sp, color = cyberCyan, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Acoustic Water Ejection", fontSize = 11.sp, color = cyberCyan, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold)
                         }
                     },
                     actions = {
@@ -137,9 +142,11 @@ fun HomeScreen(navController: NavController? = null) {
                             onDismissRequest = { showTopMenu = false },
                             modifier = Modifier.background(deepBlue.copy(alpha = 0.95f))
                         ) {
-                            DropdownMenuItem(text = { Text("History", color = textPrimary) }, onClick = { showTopMenu = false; navController?.navigate("history") })
-                            DropdownMenuItem(text = { Text("Settings", color = textPrimary) }, onClick = { showTopMenu = false; navController?.navigate("settings") })
-                            DropdownMenuItem(text = { Text("About App", color = textPrimary) }, onClick = { showTopMenu = false; navController?.navigate("about") })
+                            DropdownMenuItem(
+                                text = { Text("About App", color = textPrimary) },
+                                onClick = { showTopMenu = false; navController?.navigate(AboutRoute) },
+                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = cyberCyan) }
+                            )
                         }
                     }
                 )
@@ -174,11 +181,19 @@ fun HomeScreen(navController: NavController? = null) {
                             textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, neonPurple = neonPurple, glassWhite = glassWhite, glassBorder = glassBorder,
                             onToggle = {
                                 isPaused = !isPaused
-                                try { if (isPaused) engine.pause() else engine.resume() } catch (_: Exception) {}
+                                try {
+                                    if (isPaused) engine.pause() else engine.resume()
+                                } catch (e: Exception) {
+                                    Log.e("SpeakerCleaner", "Failed to toggle pause/resume", e)
+                                }
                             },
                             onStop = {
                                 isPlaying = false; isPaused = false; elapsed = 0
-                                try { engine.stop() } catch (_: Exception) {}
+                                try {
+                                    engine.stop()
+                                } catch (e: Exception) {
+                                    Log.e("SpeakerCleaner", "Failed to stop engine", e)
+                                }
                             }
                         )
                     } else {
@@ -200,7 +215,10 @@ fun HomeScreen(navController: NavController? = null) {
                                     engine.setFrequency(freq.toInt())
                                     engine.setPhase(phase)
                                     engine.playMode(freq.toInt(), wave, playMode)
-                                } catch (_: Exception) { isPlaying = false }
+                                } catch (e: Exception) {
+                                    Log.e("SpeakerCleaner", "Failed to start playback", e)
+                                    isPlaying = false
+                                }
                             }
                         )
                     }
@@ -225,6 +243,19 @@ private fun IdleScreen(
     ) {
         HeroDropletSection(cyberCyan, neonPurple, textSecondary)
         Spacer(modifier = Modifier.height(24.dp))
+
+        // Recommended Usage Instructions
+        GlassCard(modifier = Modifier.fillMaxWidth(), radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("RECOMMENDED USAGE", color = cyberCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
+                Spacer(modifier = Modifier.height(12.dp))
+                InstructionRow("1.", "Set device volume to maximum.", textPrimary, textSecondary)
+                InstructionRow("2.", "Keep the speaker facing downward.", textPrimary, textSecondary)
+                InstructionRow("3.", "Use the 165Hz tone for 2-3 minutes.", textPrimary, textSecondary)
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+
         RollingFrequencyCounter(frequency = freq.toInt(), cyberCyan = cyberCyan, textPrimary = textPrimary)
         Spacer(modifier = Modifier.height(8.dp))
         FrequencyRotaryDial(freq = freq, onFreqChange = onFreq, range = 20f..500f, cyberCyan = cyberCyan, neonPurple = neonPurple, glassBorder = glassBorder)
@@ -238,7 +269,7 @@ private fun IdleScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Dumping Profile", color = textSecondary, fontSize = 12.sp)
+                    Text("Cleaning Preset", color = textSecondary, fontSize = 12.sp)
                     Text(if (isManual) "Custom Calibration" else preset.label, color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
                 Box {
@@ -273,7 +304,7 @@ private fun IdleScreen(
             }
             GlassCard(modifier = Modifier.weight(1f).clickable { onModeClick() }, radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Play Mode", color = textSecondary, fontSize = 12.sp)
+                    Text("Cleaning Mode", color = textSecondary, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(modeName(playMode), color = cyberCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
@@ -311,7 +342,7 @@ private fun IdleScreen(
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Amplifier Volume", color = textPrimary, fontWeight = FontWeight.Medium)
+                    Text("Speaker Volume", color = textPrimary, fontWeight = FontWeight.Medium)
                     Text("MAX RECOMMENDED", color = Color(0xFFFF3D00), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
                 Slider(value = vol, onValueChange = onVol, valueRange = 0f..maxVol, colors = SliderDefaults.colors(activeTrackColor = cyberCyan, inactiveTrackColor = glassWhite, thumbColor = textPrimary))
@@ -346,10 +377,18 @@ private fun IdleScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                 Spacer(modifier = Modifier.width(12.dp))
-                Text("START DISCHARGE", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Text("START CLEANING", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
             }
         }
         Spacer(modifier = Modifier.height(40.dp))
+    }
+}
+
+@Composable
+private fun InstructionRow(step: String, instruction: String, textPrimary: Color, textSecondary: Color) {
+    Row(modifier = Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.Top) {
+        Text(text = step, color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.width(20.dp))
+        Text(text = instruction, color = textSecondary, fontSize = 13.sp)
     }
 }
 
@@ -361,7 +400,7 @@ private fun PlayingScreen(
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = "DISCHARGING WATER", color = cyberCyan, fontWeight = FontWeight.Black, letterSpacing = 2.sp, fontSize = 16.sp)
+            Text(text = "CLEANING SPEAKER", color = cyberCyan, fontWeight = FontWeight.Black, letterSpacing = 2.sp, fontSize = 16.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = "${waveName(wave)} | ${modeName(playMode)}", color = textSecondary, fontSize = 14.sp)
         }
@@ -405,7 +444,7 @@ private fun PlayingScreen(
                         )
                     },
                 contentAlignment = Alignment.Center
-            ) { Text("TERMINATE", color = Color(0xFFFF3D00), fontWeight = FontWeight.Black, letterSpacing = 1.sp) }
+            ) { Text("STOP", color = Color(0xFFFF3D00), fontWeight = FontWeight.Black, letterSpacing = 1.sp) }
 
             var isPausePressed by remember { mutableStateOf(false) }
             val pauseScale by animateFloatAsState(targetValue = if (isPausePressed) 0.95f else 1f, label = "pause_scale")
@@ -431,7 +470,6 @@ private fun PlayingScreen(
 
 @Composable
 private fun PremiumBackgroundEffect(spaceNavy: Color, deepBlue: Color) {
-    // Replaced noisy particles with a smooth, professional slow gradient breathing effect
     val infiniteTransition = rememberInfiniteTransition(label = "bg_transition")
     val gradientShift by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -484,8 +522,8 @@ private fun HeroDropletSection(cyberCyan: Color, neonPurple: Color, textSecondar
                 drawOval(color = cyberCyan.copy(alpha = 0.3f), topLeft = Offset(size.width * 0.35f, size.height * 0.92f), size = Size(size.width * 0.3f * scaleFactor, size.height * 0.05f))
             }
         }
-        Text("ULTRASONIC ACOUSTIC WAVE", color = cyberCyan.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-        Text("Ready to Flush System", color = textSecondary, fontSize = 12.sp)
+        Text("SPEAKER CLEANING TONE", color = cyberCyan.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Text("Ready to Clean Speaker", color = textSecondary, fontSize = 12.sp)
     }
 }
 
@@ -495,26 +533,58 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
     val maxAngle = 135f
     val currentAngle = minAngle + ((freq - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f) * (maxAngle - minAngle)
     val isDark = isSystemInDarkTheme()
-
+    var dialRadius by remember { mutableFloatStateOf(0f) }
     var centerOffset by remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = Modifier
             .size(200.dp)
-            .onSizeChanged { centerOffset = Offset(it.width / 2f, it.height / 2f) }
+            .onSizeChanged {
+                centerOffset = Offset(it.width / 2f, it.height / 2f)
+                dialRadius = min(it.width, it.height) / 2f
+            }
             .pointerInput(Unit) {
-                detectDragGestures { change, _ ->
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        val dx = offset.x - centerOffset.x
+                        val dy = offset.y - centerOffset.y
+
+                        val distance = sqrt(dx * dx + dy * dy)
+                        val outerRadius = dialRadius
+                        if (distance < outerRadius * 0.55f || distance > outerRadius * 1.05f) {
+                            return@detectDragGestures
+                        }
+                    }
+                ) { change, _ ->
+
                     change.consume()
-                    // Math logic using atan2 for precise and smooth rotary control
+
                     val dx = change.position.x - centerOffset.x
                     val dy = change.position.y - centerOffset.y
-                    // atan2 naturally places 0 at the right. We want 0 at the top.
-                    var theta = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+
+                    val distance = sqrt(dx * dx + dy * dy)
+                    val outerRadius = dialRadius
+                    if (distance < outerRadius * 0.55f || distance > outerRadius * 1.05f) {
+                        return@detectDragGestures
+                    }
+
+                    var theta = Math.toDegrees(
+                        atan2(dy.toDouble(), dx.toDouble())
+                    ).toFloat()
+
                     theta = (theta + 90f) % 360f
-                    if (theta > 180f) theta -= 360f
+
+                    if (theta > 180f)
+                        theta -= 360f
 
                     val clampedAngle = theta.coerceIn(minAngle, maxAngle)
-                    val newFreq = range.start + ((clampedAngle - minAngle) / (maxAngle - minAngle)) * (range.endInclusive - range.start)
+
+                    val newFreq =
+                        range.start +
+                                ((clampedAngle - minAngle) /
+                                        (maxAngle - minAngle)) *
+                                (range.endInclusive - range.start)
+
                     onFreqChange(newFreq)
                 }
             }
@@ -525,11 +595,9 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
                 val innerCapColors = if (isDark) listOf(Color(0xFF131A2D), Color(0xFF04060C)) else listOf(Color(0xFFF0F4F8), Color(0xFFD9E2EC))
 
                 onDrawBehind {
-                    // Draw static base elements once per size change
                     drawCircle(brush = Brush.radialGradient(colors = dialBaseColors, center = center, radius = radius), radius = radius, center = center)
                     drawCircle(color = glassBorder, radius = radius, center = center, style = Stroke(width = 3f))
 
-                    // Background track
                     drawArc(
                         color = if (isDark) Color(0xFF1A1A1A) else Color(0xFFE0E0E0),
                         startAngle = minAngle - 90f, sweepAngle = maxAngle - minAngle,
@@ -539,7 +607,6 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
                         style = Stroke(width = 8f, cap = StrokeCap.Round)
                     )
 
-                    // Draw dynamic elements on top
                     rotate(degrees = minAngle - 90f, pivot = center) {
                         if (currentAngle > minAngle) {
                             drawArc(
@@ -553,13 +620,11 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
                         }
                     }
 
-                    // Pointer
                     rotate(degrees = currentAngle, pivot = center) {
                         drawStrokeLine(color = cyberCyan, start = Offset(center.x, center.y - radius + 18f), end = Offset(center.x, center.y - 10f), strokeWidth = 6f)
                         drawCircle(color = cyberCyan, radius = 4f, center = Offset(center.x, center.y - radius + 14f))
                     }
 
-                    // Inner Cap
                     drawCircle(brush = Brush.linearGradient(colors = innerCapColors, start = Offset(0f, 0f), end = Offset(size.width, size.height)), radius = radius * 0.6f, center = center)
                     drawArc(color = Color.White.copy(alpha = 0.25f), startAngle = -120f, sweepAngle = 100f, useCenter = false, topLeft = Offset(center.x - radius * 0.55f, center.y - radius * 0.55f), size = Size(radius * 1.1f, radius * 1.1f), style = Stroke(width = 2f))
                 }
@@ -570,7 +635,6 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
 
 @Composable
 private fun RollingFrequencyCounter(frequency: Int, cyberCyan: Color, textPrimary: Color) {
-    // Replaced expensive AnimatedContent per digit with smooth Int animation state
     val animatedFreq by animateIntAsState(targetValue = frequency, animationSpec = tween(150), label = "freq_anim")
 
     Row(modifier = Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -614,9 +678,18 @@ private fun InteractiveSpeakerDome(isPaused: Boolean, targetFrequency: Int, cybe
     )
     val dk = isSystemInDarkTheme()
     Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize().blur(8.dp)) {
+        // Replaced expensive blur with a simple radial gradient
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2, size.height / 2)
-            drawCircle(cyberCyan.copy(alpha = 0.15f * p), size.minDimension * 0.45f, c)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(cyberCyan.copy(alpha = 0.15f * p), Color.Transparent),
+                    center = c,
+                    radius = size.minDimension * 0.45f
+                ),
+                radius = size.minDimension * 0.45f,
+                center = c
+            )
         }
         Canvas(modifier = Modifier.size(160.dp)) {
             val c = Offset(size.width / 2, size.height / 2)
@@ -642,11 +715,10 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
     val isDark = isSystemInDarkTheme()
 
     Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text("SPECTRAL ANALYSIS", color = cyberCyan.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopStart))
+        Text("FREQUENCY ANALYSIS", color = cyberCyan.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopStart))
         Text("${freq}Hz", color = cyberCyan.copy(alpha = 0.7f), fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.align(Alignment.TopEnd))
 
         Canvas(modifier = Modifier.fillMaxSize().padding(top = 16.dp)) {
-            // Draw Oscilloscope Grid
             val gridColor = cyberCyan.copy(alpha = 0.1f)
             val hSteps = 6
             val vSteps = 4
@@ -659,10 +731,9 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
                 drawLine(gridColor, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
             }
 
-            // Draw Real Wave
             val path = Path().apply {
                 moveTo(0f, size.height / 2f)
-                val density = size.width.toInt() / 2 // Optimize path density
+                val density = size.width.toInt() / 2
                 for (x in 0..density) {
                     val realX = (x.toFloat() / density) * size.width
                     val progress = x.toFloat() / density
@@ -675,11 +746,8 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
                 }
             }
 
-            // Outer Bloom
             drawPath(path = path, color = neonPurple.copy(alpha = 0.3f), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            // Inner Glow
             drawPath(path = path, color = cyberCyan.copy(alpha = 0.6f), style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            // Core Line
             drawPath(path = path, color = if(isDark) Color.White else cyberCyan, style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
@@ -688,8 +756,8 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
 @Composable
 private fun TelemetryDashboardGrid(frequency: Int, textPrimary: Color, textSecondary: Color, cyberCyan: Color, glassWhite: Color, glassBorder: Color) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        TelemetryBlock(title = "POWER", stat = "84%", progress = 0.84f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
-        TelemetryBlock(title = "INTENSITY", stat = "0.92 J", progress = 0.92f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
+        TelemetryBlock(title = "VOLUME", stat = "84%", progress = 0.84f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
+        TelemetryBlock(title = "ENERGY", stat = "0.92 J", progress = 0.92f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
         TelemetryBlock(title = "SPECTRUM", stat = "$frequency Hz", progress = (frequency - 20f) / 480f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
     }
 }
@@ -738,16 +806,17 @@ private fun WaveSheet(current: WaveType, textPrimary: Color, textSecondary: Colo
 @Composable
 private fun ModeSheet(current: PlayMode, textPrimary: Color, textSecondary: Color, deepBlue: Color, glassWhite: Color, cyberCyan: Color, onSelect: (PlayMode) -> Unit, onDismiss: () -> Unit) = ModalBottomSheet(onDismissRequest = onDismiss, containerColor = deepBlue) {
     Column(modifier = Modifier.padding(16.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
-        Text("Select Play Mode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = textPrimary)
+        Text("Select Cleaning Mode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = textPrimary)
         Spacer(modifier = Modifier.height(16.dp))
-        PlayMode.entries.forEach { m ->
+        val curatedModes = listOf(PlayMode.FIXED, PlayMode.SWEEP_EXP_UP, PlayMode.SWEEP_EXP_DOWN, PlayMode.SWEEP_CYCLE, PlayMode.PULSE)
+        curatedModes.forEach { m ->
             Surface(modifier = Modifier.fillMaxWidth().clickable { onSelect(m) }, color = if (current == m) glassWhite else Color.Transparent, shape = RoundedCornerShape(12.dp)) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = (current == m), onClick = null, colors = RadioButtonDefaults.colors(selectedColor = cyberCyan))
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(modeName(m), fontWeight = FontWeight.Bold, color = textPrimary)
-                        Text(when (m) { PlayMode.FIXED -> "Constant selected frequency." ; PlayMode.SWEEP_EXP_UP -> "Log sweep from 100Hz up to 300Hz." ; PlayMode.SWEEP_EXP_DOWN -> "Log sweep down from 300Hz to 100Hz." ; PlayMode.SWEEP_CYCLE -> "Oscillates between 100Hz and 300Hz." ; PlayMode.PULSE -> "Intermittent acoustic pressure bursts." ; PlayMode.AM_MODULATION -> "Pulsating fluid force (Tremolo)." ; PlayMode.FM_MODULATION -> "Fast pitch sweeps (Vibrato)." ; PlayMode.BEAT_FREQUENCY -> "Double tone resonance cancellation." ; PlayMode.DAMPED_OSCILLATION -> "Exponentially decaying kinetic wave." ; PlayMode.MULTI_TONE -> "Parallel multi-frequency shock wave." ; PlayMode.CHIRP -> "High acceleration sweep for speaker cone." }, style = MaterialTheme.typography.bodySmall, color = textSecondary)
+                        Text(when (m) { PlayMode.FIXED -> "Constant selected frequency." ; PlayMode.SWEEP_EXP_UP -> "Log sweep from 100Hz up to 300Hz." ; PlayMode.SWEEP_EXP_DOWN -> "Log sweep down from 300Hz to 100Hz." ; PlayMode.SWEEP_CYCLE -> "Oscillates between 100Hz and 300Hz." ; PlayMode.PULSE -> "Intermittent acoustic pressure bursts." ; else -> "" }, style = MaterialTheme.typography.bodySmall, color = textSecondary)
                     }
                 }
             }
@@ -756,7 +825,7 @@ private fun ModeSheet(current: PlayMode, textPrimary: Color, textSecondary: Colo
 }
 
 private fun waveName(w: WaveType) = when (w) { WaveType.SINE -> "Sine" ; WaveType.COSINE -> "Cosine" ; WaveType.SIN_COS -> "Mixed" }
-private fun modeName(m: PlayMode) = when (m) { PlayMode.FIXED -> "Fixed Tone" ; PlayMode.SWEEP_EXP_UP -> "Log Sweep Up" ; PlayMode.SWEEP_EXP_DOWN -> "Log Sweep Down" ; PlayMode.SWEEP_CYCLE -> "Sweep Cycle" ; PlayMode.PULSE -> "Pulse Force" ; PlayMode.AM_MODULATION -> "AM Tremolo" ; PlayMode.FM_MODULATION -> "FM Vibrato" ; PlayMode.BEAT_FREQUENCY -> "Beat Interference" ; PlayMode.DAMPED_OSCILLATION -> "Damped Oscillation" ; PlayMode.MULTI_TONE -> "Multi-Tone" ; PlayMode.CHIRP -> "Chirp Resonance" }
+private fun modeName(m: PlayMode) = when (m) { PlayMode.FIXED -> "Fixed Tone" ; PlayMode.SWEEP_EXP_UP -> "Sweep Up" ; PlayMode.SWEEP_EXP_DOWN -> "Sweep Down" ; PlayMode.SWEEP_CYCLE -> "Sweep Cycle" ; PlayMode.PULSE -> "Pulse" ; else -> m.name }
 
 private fun DrawScope.drawStrokeLine(color: Color, start: Offset, end: Offset, strokeWidth: Float) {
     drawLine(color = color, start = start, end = end, strokeWidth = strokeWidth, cap = StrokeCap.Round)

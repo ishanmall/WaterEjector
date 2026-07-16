@@ -14,6 +14,7 @@ data object HomeRoute
 
 @Serializable
 data object AboutRoute
+
 class Navgraph {
 
     @Composable

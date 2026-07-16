@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             WaterEjectorTheme {
+                // Call the Setup() composable function from your Navgraph class
                 Navgraph().Setup()
             }
         }
