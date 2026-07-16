@@ -15,13 +15,20 @@ data object HomeRoute
 @Serializable
 data object AboutRoute
 class Navgraph {
+
     @Composable
-    fun Setup(navController: NavHostController = rememberNavController()) {
-        NavHost(navController = navController, startDestination = HomeRoute) {
+    fun Setup(
+        navController: NavHostController = rememberNavController()
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = HomeRoute
+        ) {
+
             composable<HomeRoute> {
-                // Directly call the top-level Composable function
                 HomeScreen(navController)
             }
+
             composable<AboutRoute> {
                 AboutScreen().Content()
             }
