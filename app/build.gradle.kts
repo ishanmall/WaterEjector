@@ -10,13 +10,13 @@ plugins {
 
 android {
     namespace = "com.waterejector"
-    compileSdk = 35
-
+    compileSdk = 36
+0
     defaultConfig {
         applicationId = "com.waterejector"
-        minSdk = 30
-        targetSdk = 35
-        versionCode = 3
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 8
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -24,12 +24,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
         }
     }
 
@@ -86,7 +81,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
     // Compose Foundation & Material
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.foundation:foundation-layout")
@@ -106,20 +101,6 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("androidx.hilt:hilt-work:1.2.0")
     ksp("androidx.hilt:hilt-compiler:1.2.0")
-
-    // Firebase
-    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
-
-    implementation("com.google.firebase:firebase-analytics") {
-        exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices")
-        exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices-java")
-    }
-
-    implementation("com.google.firebase:firebase-auth") {
-        exclude(group = "androidx.browser", module = "browser")
-        exclude(group = "androidx.credentials", module = "credentials")
-        exclude(group = "androidx.credentials", module = "credentials-play-services-auth")
-    }
 
     // Room
     implementation(libs.androidx.room.runtime)

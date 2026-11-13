@@ -27,6 +27,8 @@ class Engine {
     private var phaseShift = 0.0
     private var track: AudioTrack? = null
     private var scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    // Protected by stateMutex when reading/writing
     private var playbackJob: Job? = null
 
     val isPlaying get() = state == EngineState.PLAYING || state == EngineState.PAUSED
@@ -41,24 +43,27 @@ class Engine {
 
     fun playMode(hz: Int, w: WaveType, m: PlayMode) {
         scope.launch {
-            stateMutex.withLock {
+            val jobToJoin = stateMutex.withLock {
                 if (state == EngineState.DESTROYED) return@launch
+
                 currentFrequency = hz.toFloat().coerceIn(20f, 500f)
                 currentWave = w
                 mode = m
+
                 if (state == EngineState.PLAYING || state == EngineState.PAUSED) {
                     state = EngineState.STOPPING
                 }
+                playbackJob
             }
 
-            playbackJob?.cancelAndJoin()
+            jobToJoin?.join()
 
             stateMutex.withLock {
+                if (state == EngineState.DESTROYED) return@launch
                 state = EngineState.PLAYING
-            }
-
-            playbackJob = scope.launch {
-                audioLoop()
+                playbackJob = scope.launch {
+                    audioLoop()
+                }
             }
         }
     }
@@ -77,6 +82,7 @@ class Engine {
     fun resume() {
         scope.launch {
             stateMutex.withLock {
+                // AudioTrack.STATE_INITIALIZED represents the init-state, not play-state
                 if (state == EngineState.PAUSED && track?.state == AudioTrack.STATE_INITIALIZED) {
                     track?.play()
                     state = EngineState.PLAYING
@@ -86,12 +92,13 @@ class Engine {
     }
 
     suspend fun stopInternal() {
-        stateMutex.withLock {
+        val jobToJoin = stateMutex.withLock {
             if (state == EngineState.PLAYING || state == EngineState.PAUSED) {
                 state = EngineState.STOPPING
             }
+            playbackJob
         }
-        playbackJob?.join()
+        jobToJoin?.join()
     }
 
     fun stop() {
@@ -103,7 +110,6 @@ class Engine {
     fun destroy() {
         scope.launch {
             stopInternal()
-            playbackJob?.cancelAndJoin()
 
             stateMutex.withLock {
                 state = EngineState.DESTROYED
@@ -115,9 +121,11 @@ class Engine {
                     t?.release()
                 } catch (e: Exception) {}
                 track = null
+                playbackJob = null
             }
 
             scope.cancel()
+            // In case the engine is reused after destruction (not recommended, but safe)
             scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         }
     }

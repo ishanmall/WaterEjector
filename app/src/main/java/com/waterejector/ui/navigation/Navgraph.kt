@@ -7,13 +7,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.waterejector.ui.screens.about.AboutScreen
 import com.waterejector.ui.screens.home.HomeScreen
-import kotlinx.serialization.Serializable
 
-@Serializable
-data object HomeRoute
-
-@Serializable
-data object AboutRoute
+object Routes {
+    const val HOME = "home"
+    const val ABOUT = "about"
+}
 
 class Navgraph {
 
@@ -23,15 +21,15 @@ class Navgraph {
     ) {
         NavHost(
             navController = navController,
-            startDestination = HomeRoute
+            startDestination = Routes.HOME
         ) {
 
-            composable<HomeRoute> {
+            composable(Routes.HOME) {
                 HomeScreen(navController)
             }
 
-            composable<AboutRoute> {
-                AboutScreen().Content()
+            composable(Routes.ABOUT) {
+                AboutScreen()
             }
         }
     }

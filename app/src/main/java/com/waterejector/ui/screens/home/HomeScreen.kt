@@ -1,8 +1,14 @@
 package com.waterejector.ui.screens.home
 
+import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Build
 import android.util.Log
+import android.view.WindowManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -10,7 +16,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import com.waterejector.ui.navigation.AboutRoute
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,16 +40,24 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.waterejector.ui.ads.BannerAd
+import com.waterejector.ui.ads.InterstitialAdManager
 import com.waterejector.ui.engine.*
+import com.waterejector.ui.navigation.Routes
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
@@ -55,10 +68,15 @@ fun HomeScreen(navController: NavController? = null) {
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat() }
 
-    // Scoped engine instance to respect lifecycle instead of being a global variable
     val engine = remember { Engine() }
 
-    // Dynamic System Theme Colors
+    // Preload Interstitial Ad
+    LaunchedEffect(Unit) {
+        InterstitialAdManager.load(context)
+    }
+
+    val haptic = LocalHapticFeedback.current
+
     val isDark = isSystemInDarkTheme()
     val spaceNavy = if (isDark) Color(0xFF040814) else Color(0xFFE8EEF6)
     val deepBlue = if (isDark) Color(0xFF0A1128) else Color(0xFFFFFFFF)
@@ -81,22 +99,59 @@ fun HomeScreen(navController: NavController? = null) {
     var vol by remember { mutableStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
     var timerOpt by remember { mutableStateOf(180) }
     var elapsed by remember { mutableStateOf(0) }
+    var telemetry by remember { mutableStateOf(TelemetryData(0f, 0f, 0f)) }
 
     var showWaveSheet by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
-    var showAd by remember { mutableStateOf(true) } // Changed to always show
+    var showAd by remember { mutableStateOf(true) }
 
+    // Screen On Lock while playing
+    DisposableEffect(isPlaying) {
+        val activity = context as? Activity
+        if (isPlaying) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Engine Lifecycle & Telemetry Hooks
     DisposableEffect(Unit) {
         engine.onFrequencyChanged = { liveFreq = it }
+        engine.onTelemetryUpdate = { telemetry = it }
         onDispose {
             isPlaying = false
             try {
-                engine.stop()
+                engine.destroy()
             } catch (e: Exception) {
-                Log.e("SpeakerCleaner", "Failed to stop engine on dispose", e)
+                Log.e("SpeakerCleaner", "Failed to destroy engine on dispose", e)
             }
+        }
+    }
+
+    // Broadcast receiver for hardware volume button sync
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
+                    vol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                    engine.setVolume(vol / maxVol) // Update engine volume ratio
+                }
+            }
+        }
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose {
+            context.unregisterReceiver(receiver)
         }
     }
 
@@ -106,12 +161,19 @@ fun HomeScreen(navController: NavController? = null) {
             elapsed++
             if (elapsed >= timerOpt) {
                 isPlaying = false
+                isPaused = false
+
                 try {
                     engine.stop()
                 } catch (e: Exception) {
                     Log.e("SpeakerCleaner", "Failed to stop engine on timer", e)
                 }
+
                 elapsed = 0
+
+                (context as? Activity)?.let { activity ->
+                    InterstitialAdManager.show(activity)
+                }
             }
         }
     }
@@ -123,29 +185,64 @@ fun HomeScreen(navController: NavController? = null) {
             containerColor = Color.Transparent,
             topBar = {
                 CenterAlignedTopAppBar(
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent, titleContentColor = textPrimary),
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = textPrimary
+                    ),
                     title = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("💧", fontSize = 24.sp, modifier = Modifier.padding(end = 6.dp))
-                                Text("Speaker Cleaner", fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, fontSize = 20.sp, fontFamily = FontFamily.SansSerif)
+                                Text(
+                                    "💧",
+                                    fontSize = 24.sp,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                                Text(
+                                    "Speaker Cleaner",
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                    fontSize = 20.sp,
+                                    fontFamily = FontFamily.SansSerif
+                                )
                             }
-                            Text("Acoustic Water Ejection", fontSize = 11.sp, color = cyberCyan, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Acoustic Water Ejection",
+                                fontSize = 11.sp,
+                                color = cyberCyan,
+                                letterSpacing = 1.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     },
                     actions = {
                         IconButton(onClick = { showTopMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = textPrimary)
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "Menu",
+                                tint = textPrimary
+                            )
                         }
+
                         DropdownMenu(
                             expanded = showTopMenu,
                             onDismissRequest = { showTopMenu = false },
                             modifier = Modifier.background(deepBlue.copy(alpha = 0.95f))
                         ) {
                             DropdownMenuItem(
-                                text = { Text("About App", color = textPrimary) },
-                                onClick = { showTopMenu = false; navController?.navigate(AboutRoute) },
-                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = cyberCyan) }
+                                text = {
+                                    Text("About App", color = textPrimary)
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    navController?.navigate(Routes.ABOUT)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Info,
+                                        contentDescription = "About App Info",
+                                        tint = cyberCyan
+                                    )
+                                }
                             )
                         }
                     }
@@ -160,8 +257,11 @@ fun HomeScreen(navController: NavController? = null) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("SPONSORED", style = MaterialTheme.typography.labelSmall, color = cyberCyan, fontWeight = FontWeight.Bold)
-                            IconButton(onClick = { showAd = false }, modifier = Modifier.size(20.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close Ad", modifier = Modifier.size(14.dp), tint = textSecondary)
+                            IconButton(
+                                onClick = { showAd = false },
+                                modifier = Modifier.size(20.dp).semantics { contentDescription = "Close Ad" }
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp), tint = textSecondary)
                             }
                         }
                         Box(modifier = Modifier.padding(bottom = 8.dp)) { BannerAd() }
@@ -178,9 +278,11 @@ fun HomeScreen(navController: NavController? = null) {
                     if (playing) {
                         PlayingScreen(
                             liveFreq = liveFreq.toInt(), phase = phase, wave = wave, playMode = playMode, isPaused = isPaused, elapsed = elapsed, total = timerOpt,
+                            volumeRatio = vol / maxVol, telemetry = telemetry,
                             textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, neonPurple = neonPurple, glassWhite = glassWhite, glassBorder = glassBorder,
                             onToggle = {
                                 isPaused = !isPaused
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 try {
                                     if (isPaused) engine.pause() else engine.resume()
                                 } catch (e: Exception) {
@@ -188,11 +290,20 @@ fun HomeScreen(navController: NavController? = null) {
                                 }
                             },
                             onStop = {
-                                isPlaying = false; isPaused = false; elapsed = 0
+                                isPlaying = false
+                                isPaused = false
+                                elapsed = 0
+
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
                                 try {
                                     engine.stop()
                                 } catch (e: Exception) {
                                     Log.e("SpeakerCleaner", "Failed to stop engine", e)
+                                }
+
+                                (context as? Activity)?.let { activity ->
+                                    InterstitialAdManager.show(activity)
                                 }
                             }
                         )
@@ -201,17 +312,24 @@ fun HomeScreen(navController: NavController? = null) {
                             preset = preset, freq = freq, phase = phase, isManual = isManual, wave = wave, playMode = playMode, timer = timerOpt, vol = vol, maxVol = maxVol, showMenu = showPresetMenu,
                             textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, neonPurple = neonPurple, glassWhite = glassWhite, glassBorder = glassBorder, deepBlue = deepBlue,
                             onPresetMenu = { showPresetMenu = it },
-                            onPreset = { preset = it; isManual = false; freq = it.hz.toFloat(); liveFreq = freq },
+                            onPreset = {
+                                preset = it; isManual = false; freq = it.hz.toFloat(); liveFreq = freq
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
                             onFreq = { freq = it; isManual = true; liveFreq = it },
                             onPhase = { phase = it },
                             onWaveClick = { showWaveSheet = true },
                             onModeClick = { showModeSheet = true },
-                            onTimer = { timerOpt = it },
-                            onVol = { vol = it; audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, it.toInt(), 0) },
+                            onTimer = { timerOpt = it; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                            onVol = {
+                                vol = it;
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, it.toInt(), 0)
+                            },
                             onStart = {
                                 isPlaying = true; isPaused = false; elapsed = 0
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 try {
-                                    engine.setVolume(vol)
+                                    engine.setVolume(vol / maxVol)
                                     engine.setFrequency(freq.toInt())
                                     engine.setPhase(phase)
                                     engine.playMode(freq.toInt(), wave, playMode)
@@ -244,7 +362,6 @@ private fun IdleScreen(
         HeroDropletSection(cyberCyan, neonPurple, textSecondary)
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Recommended Usage Instructions
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("RECOMMENDED USAGE", color = cyberCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
@@ -261,7 +378,6 @@ private fun IdleScreen(
         FrequencyRotaryDial(freq = freq, onFreqChange = onFreq, range = 20f..500f, cyberCyan = cyberCyan, neonPurple = neonPurple, glassBorder = glassBorder)
         Spacer(modifier = Modifier.height(32.dp))
 
-        // Preset Section
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 16.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -289,9 +405,8 @@ private fun IdleScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Waveform & Mode Cards
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassCard(modifier = Modifier.weight(1f).clickable { onWaveClick() }, radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
+            GlassCard(modifier = Modifier.weight(1f).clickable(role = Role.Button) { onWaveClick() }, radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Waveform", color = textSecondary, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -302,7 +417,7 @@ private fun IdleScreen(
                     }
                 }
             }
-            GlassCard(modifier = Modifier.weight(1f).clickable { onModeClick() }, radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
+            GlassCard(modifier = Modifier.weight(1f).clickable(role = Role.Button) { onModeClick() }, radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Cleaning Mode", color = textSecondary, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -312,7 +427,6 @@ private fun IdleScreen(
         }
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Advanced Controls Capsule
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 24.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Text("Phase Alignment: ${phase.toInt()}°", color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -321,16 +435,19 @@ private fun IdleScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Shutdown Timer
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Auto Shutdown Timer", color = textSecondary, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf(30 to "30s", 60 to "1m", 120 to "2m", 180 to "3m").forEach { (t, label) ->
+                    listOf(30 to "30s", 60 to "1m", 120 to "2m", 180 to "3m", 300 to "5m").forEach { (t, label) ->
                         val selected = timer == t
                         Box(
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) cyberCyan else glassWhite).clickable { onTimer(t) }.padding(horizontal = 16.dp, vertical = 8.dp)
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) cyberCyan else glassWhite)
+                                .clickable(role = Role.Button) { onTimer(t) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) { Text(text = label, color = if (selected) Color.White else textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     }
                 }
@@ -338,19 +455,22 @@ private fun IdleScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Amplifier Volume
         GlassCard(modifier = Modifier.fillMaxWidth(), radius = 12.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Speaker Volume", color = textPrimary, fontWeight = FontWeight.Medium)
                     Text("MAX RECOMMENDED", color = Color(0xFFFF3D00), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
-                Slider(value = vol, onValueChange = onVol, valueRange = 0f..maxVol, colors = SliderDefaults.colors(activeTrackColor = cyberCyan, inactiveTrackColor = glassWhite, thumbColor = textPrimary))
+                Slider(
+                    value = vol,
+                    onValueChange = onVol,
+                    valueRange = 0f..maxVol,
+                    colors = SliderDefaults.colors(activeTrackColor = cyberCyan, inactiveTrackColor = glassWhite, thumbColor = textPrimary)
+                )
             }
         }
         Spacer(modifier = Modifier.height(32.dp))
 
-        // Neumorphic Start Button
         var isPressed by remember { mutableStateOf(false) }
         val btnScale by animateFloatAsState(targetValue = if (isPressed) 0.95f else 1f, animationSpec = tween(100), label = "btn_scale")
 
@@ -362,6 +482,10 @@ private fun IdleScreen(
                 .shadow(if (isPressed) 4.dp else 16.dp, RoundedCornerShape(32.dp), spotColor = cyberCyan)
                 .clip(RoundedCornerShape(32.dp))
                 .background(Brush.horizontalGradient(colors = listOf(cyberCyan, neonPurple)))
+                .semantics {
+                    contentDescription = "Start Cleaning"
+                    role = Role.Button
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onPress = {
@@ -395,6 +519,7 @@ private fun InstructionRow(step: String, instruction: String, textPrimary: Color
 @Composable
 private fun PlayingScreen(
     liveFreq: Int, phase: Float, wave: WaveType, playMode: PlayMode, isPaused: Boolean, elapsed: Int, total: Int,
+    volumeRatio: Float, telemetry: TelemetryData,
     textPrimary: Color, textSecondary: Color, cyberCyan: Color, neonPurple: Color, glassWhite: Color, glassBorder: Color,
     onToggle: () -> Unit, onStop: () -> Unit
 ) {
@@ -405,13 +530,13 @@ private fun PlayingScreen(
             Text(text = "${waveName(wave)} | ${modeName(playMode)}", color = textSecondary, fontSize = 14.sp)
         }
 
-        InteractiveSpeakerDome(isPaused = isPaused, targetFrequency = liveFreq, cyberCyan = cyberCyan)
+        InteractiveSpeakerDome(isPaused = isPaused, cyberCyan = cyberCyan)
 
         GlassCard(modifier = Modifier.fillMaxWidth().height(120.dp), radius = 16.dp, glassWhite = glassWhite, glassBorder = glassBorder) {
             LiveGlowOscilloscope(wave = wave, isPaused = isPaused, cyberCyan = cyberCyan, neonPurple = neonPurple, freq = liveFreq)
         }
 
-        TelemetryDashboardGrid(frequency = liveFreq, textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
+        TelemetryDashboardGrid(frequency = liveFreq, volumeRatio = volumeRatio, energy = telemetry.energy, textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
 
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val progress = (elapsed.toFloat() / total).coerceIn(0f, 1f)
@@ -436,6 +561,10 @@ private fun PlayingScreen(
                     .clip(RoundedCornerShape(32.dp))
                     .background(Color(0x22FF3D00))
                     .border(2.dp, Color(0xFFFF3D00).copy(alpha = 0.5f), RoundedCornerShape(32.dp))
+                    .semantics {
+                        contentDescription = "Stop Cleaning"
+                        role = Role.Button
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -455,6 +584,10 @@ private fun PlayingScreen(
                     .scale(pauseScale)
                     .clip(RoundedCornerShape(32.dp))
                     .background(cyberCyan)
+                    .semantics {
+                        contentDescription = if (isPaused) "Resume Cleaning" else "Pause Cleaning"
+                        role = Role.Button
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -539,53 +672,47 @@ private fun FrequencyRotaryDial(freq: Float, onFreqChange: (Float) -> Unit, rang
     Box(
         modifier = Modifier
             .size(200.dp)
+            .semantics {
+                contentDescription = "Frequency Rotary Dial"
+            }
             .onSizeChanged {
                 centerOffset = Offset(it.width / 2f, it.height / 2f)
-                dialRadius = min(it.width, it.height) / 2f
+                dialRadius = min(it.width, it.height) / 2.3f
             }
             .pointerInput(Unit) {
+                var dragging = false
+
                 detectDragGestures(
                     onDragStart = { offset ->
                         val dx = offset.x - centerOffset.x
                         val dy = offset.y - centerOffset.y
+                        val distance = hypot(dx, dy)
 
-                        val distance = sqrt(dx * dx + dy * dy)
-                        val outerRadius = dialRadius
-                        if (distance < outerRadius * 0.55f || distance > outerRadius * 1.05f) {
-                            return@detectDragGestures
-                        }
-                    }
+                        dragging = distance in (dialRadius * 0.55f)..(dialRadius * 1.05f)
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false }
                 ) { change, _ ->
-
+                    if (!dragging) return@detectDragGestures
                     change.consume()
 
                     val dx = change.position.x - centerOffset.x
                     val dy = change.position.y - centerOffset.y
 
-                    val distance = sqrt(dx * dx + dy * dy)
-                    val outerRadius = dialRadius
-                    if (distance < outerRadius * 0.55f || distance > outerRadius * 1.05f) {
-                        return@detectDragGestures
-                    }
-
-                    var theta = Math.toDegrees(
+                    var angle = Math.toDegrees(
                         atan2(dy.toDouble(), dx.toDouble())
-                    ).toFloat()
+                    ).toFloat() + 90f
 
-                    theta = (theta + 90f) % 360f
+                    if (angle > 180f) angle -= 360f
+                    if (angle < -180f) angle += 360f
 
-                    if (theta > 180f)
-                        theta -= 360f
+                    angle = angle.coerceIn(minAngle, maxAngle)
 
-                    val clampedAngle = theta.coerceIn(minAngle, maxAngle)
-
-                    val newFreq =
+                    onFreqChange(
                         range.start +
-                                ((clampedAngle - minAngle) /
-                                        (maxAngle - minAngle)) *
+                                ((angle - minAngle) / (maxAngle - minAngle)) *
                                 (range.endInclusive - range.start)
-
-                    onFreqChange(newFreq)
+                    )
                 }
             }
             .drawWithCache {
@@ -659,9 +786,9 @@ private fun MiniWavePreview(wave: WaveType, modifier: Modifier, cyberCyan: Color
             for (x in 0..size.width.toInt()) {
                 val normalX = x.toFloat() / size.width
                 val y = when (wave) {
-                    WaveType.SINE -> sin(normalX * 2 * PI).toFloat()
-                    WaveType.COSINE -> cos(normalX * 2 * PI).toFloat()
-                    WaveType.SIN_COS -> (sin(normalX * 2 * PI) + cos(normalX * 4 * PI)).toFloat() * 0.5f
+                    WaveType.SINE -> sin(normalX * 2 * Math.PI.toFloat())
+                    WaveType.COSINE -> cos(normalX * 2 * Math.PI.toFloat())
+                    WaveType.SIN_COS -> (sin(normalX * 2 * Math.PI.toFloat()) + cos(normalX * 4 * Math.PI.toFloat())) * 0.5f
                 }
                 lineTo(x.toFloat(), size.height / 2f + (y * (size.height * 0.4f)))
             }
@@ -671,14 +798,13 @@ private fun MiniWavePreview(wave: WaveType, modifier: Modifier, cyberCyan: Color
 }
 
 @Composable
-private fun InteractiveSpeakerDome(isPaused: Boolean, targetFrequency: Int, cyberCyan: Color) {
+private fun InteractiveSpeakerDome(isPaused: Boolean, cyberCyan: Color) {
     val p by rememberInfiniteTransition("speaker_anim").animateFloat(
         initialValue = 0f, targetValue = if (isPaused) 0f else 1f,
-        animationSpec = infiniteRepeatable(tween(if (isPaused) 1000 else max(20, 1000 / targetFrequency.coerceIn(50, 400)), easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "v"
+        animationSpec = infiniteRepeatable(tween(if (isPaused) 1000 else 300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "v"
     )
     val dk = isSystemInDarkTheme()
     Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-        // Replaced expensive blur with a simple radial gradient
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2, size.height / 2)
             drawCircle(
@@ -708,7 +834,7 @@ private fun InteractiveSpeakerDome(isPaused: Boolean, targetFrequency: Int, cybe
 @Composable
 private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: Color, neonPurple: Color, freq: Int) {
     val phaseOffset by rememberInfiniteTransition(label = "oscilloscope").animateFloat(
-        initialValue = 0f, targetValue = if (isPaused) 0f else (2 * PI).toFloat(),
+        initialValue = 0f, targetValue = if (isPaused) 0f else (2 * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(animation = tween(1200, easing = LinearEasing), repeatMode = RepeatMode.Restart),
         label = "offset"
     )
@@ -733,14 +859,14 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
 
             val path = Path().apply {
                 moveTo(0f, size.height / 2f)
-                val density = size.width.toInt() / 2
+                val density = 100
                 for (x in 0..density) {
                     val realX = (x.toFloat() / density) * size.width
                     val progress = x.toFloat() / density
                     val formula = when (wave) {
-                        WaveType.SINE -> sin(progress * 3f * 2 * PI + phaseOffset).toFloat()
-                        WaveType.COSINE -> cos(progress * 3f * 2 * PI + phaseOffset).toFloat()
-                        WaveType.SIN_COS -> ((sin(progress * 3f * 2 * PI + phaseOffset) + cos(progress * 3f * 4 * PI + phaseOffset)) * 0.5f).toFloat()
+                        WaveType.SINE -> sin(progress * 3f * 2 * Math.PI + phaseOffset).toFloat()
+                        WaveType.COSINE -> cos(progress * 3f * 2 * Math.PI + phaseOffset).toFloat()
+                        WaveType.SIN_COS -> ((sin(progress * 3f * 2 * Math.PI + phaseOffset) + cos(progress * 3f * 4 * Math.PI + phaseOffset)) * 0.5f).toFloat()
                     }
                     lineTo(realX, size.height / 2f + (formula * (size.height * 0.35f)))
                 }
@@ -754,11 +880,29 @@ private fun LiveGlowOscilloscope(wave: WaveType, isPaused: Boolean, cyberCyan: C
 }
 
 @Composable
-private fun TelemetryDashboardGrid(frequency: Int, textPrimary: Color, textSecondary: Color, cyberCyan: Color, glassWhite: Color, glassBorder: Color) {
+private fun TelemetryDashboardGrid(frequency: Int, volumeRatio: Float, energy: Float, textPrimary: Color, textSecondary: Color, cyberCyan: Color, glassWhite: Color, glassBorder: Color) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        TelemetryBlock(title = "VOLUME", stat = "84%", progress = 0.84f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
-        TelemetryBlock(title = "ENERGY", stat = "0.92 J", progress = 0.92f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
-        TelemetryBlock(title = "SPECTRUM", stat = "$frequency Hz", progress = (frequency - 20f) / 480f, modifier = Modifier.weight(1f), textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder)
+        TelemetryBlock(
+            title = "VOLUME",
+            stat = "${(volumeRatio * 100).toInt()}%",
+            progress = volumeRatio,
+            modifier = Modifier.weight(1f),
+            textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder
+        )
+        TelemetryBlock(
+            title = "ENERGY",
+            stat = String.format("%.2f J", energy),
+            progress = (energy / 2f).coerceIn(0f, 1f),
+            modifier = Modifier.weight(1f),
+            textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder
+        )
+        TelemetryBlock(
+            title = "SPECTRUM",
+            stat = "$frequency Hz",
+            progress = (frequency - 20f) / 480f,
+            modifier = Modifier.weight(1f),
+            textPrimary = textPrimary, textSecondary = textSecondary, cyberCyan = cyberCyan, glassWhite = glassWhite, glassBorder = glassBorder
+        )
     }
 }
 
@@ -831,4 +975,4 @@ private fun DrawScope.drawStrokeLine(color: Color, start: Offset, end: Offset, s
     drawLine(color = color, start = start, end = end, strokeWidth = strokeWidth, cap = StrokeCap.Round)
 }
 
-private val SineIntensityEasing = Easing { fraction -> sin(fraction * PI / 2f).toFloat() }
+private val SineIntensityEasing = Easing { fraction -> sin(fraction * Math.PI / 2f).toFloat() }
